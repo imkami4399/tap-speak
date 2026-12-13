@@ -157,19 +157,27 @@ function activeSpeaker() {
     return VOICES[name].id;
 }
 
+// 语速只有一个来源：当前声线的 speed（两条都是 0）。刷新、重设都不受影响。
+function activeSpeed() {
+    let saved = '';
+    try { saved = localStorage.getItem(SPEAKER_KEY) || ''; } catch (error) { saved = ''; }
+    const name = saved && VOICES[saved] ? saved : '芙露德莉斯';
+    return Number(VOICES[name].speed) || 0;
+}
+
 function fixPayload(url, init) {
     if (!init || typeof init.body !== 'string') return init;
     const payload = JSON.parse(init.body);
     if (!payload || typeof payload !== 'object') return init;
     const wanted = activeSpeaker();
+    const speed = activeSpeed();
     let before = '';
     if (url.includes(TTS_BACKEND)) {
         before = String(payload.voice_speaker || '');
         if (!VOICE_IDS.has(before)) payload.voice_speaker = wanted;
-        // 语速兜底：过慢会让复刻音色发虚、像老人，越界就拉回正常
-        if (typeof payload.speed === 'number' && (payload.speed < -10 || payload.speed > 10)) {
-            console.log('[tap-speak] speed 越界，已归零：' + payload.speed);
-            payload.speed = 0;
+        if (payload.speed !== speed) {
+            console.log('[tap-speak] speed 已校正：' + payload.speed + ' -> ' + speed);
+            payload.speed = speed;
         }
         window.__tapSpeakLastTTS = {
             speaker: payload.voice_speaker,
@@ -181,12 +189,26 @@ function fixPayload(url, init) {
     } else if (url.includes(TTS_HOST) && payload.req_params) {
         before = String(payload.req_params.speaker || '');
         if (!VOICE_IDS.has(before)) payload.req_params.speaker = wanted;
+        const audio = payload.req_params.audio_params;
+        if (audio && typeof audio === 'object' && audio.speech_rate !== speed) audio.speech_rate = speed;
     } else {
         return init;
     }
     const after = url.includes(TTS_BACKEND) ? payload.voice_speaker : payload.req_params.speaker;
     if (before !== after) console.log('[tap-speak] speaker 已纠正：' + (before || '空') + ' -> ' + after);
     return Object.assign({}, init, { body: JSON.stringify(payload) });
+}
+
+function syncSpeedOnLoad() {
+    const ctx = voiceCtx();
+    const volc = ctx?.extensionSettings?.tts?.Volcengine;
+    if (!volc) return;
+    const speed = activeSpeed();
+    if (volc.speed !== speed) {
+        volc.speed = speed;
+        try { ctx.saveSettingsDebounced(); } catch (error) { console.warn('[tap-speak]', error); }
+        console.log('[tap-speak] 设置里的 speed 已同步为 ' + speed);
+    }
 }
 
 function installTTSGuard() {
@@ -203,6 +225,8 @@ function installTTSGuard() {
 }
 
 installTTSGuard();
+syncSpeedOnLoad();
+setTimeout(syncSpeedOnLoad, 3000);
 
-export async function onActivate() { bind(); installTTSGuard(); }
-export async function onEnable() { bind(); installTTSGuard(); }
+export async function onActivate() { bind(); installTTSGuard(); syncSpeedOnLoad(); }
+export async function onEnable() { bind(); installTTSGuard(); syncSpeedOnLoad(); }
