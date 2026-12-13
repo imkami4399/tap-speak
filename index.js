@@ -60,7 +60,7 @@ bind();
 // ---- 音色切换：两个按钮各对应一条声线 ----
 const VOICES = {
     卡提: { id: 'S_Na4Vye9o2', speed: 0, label: '卡提希娅' },
-    芙露德莉斯: { id: 'S_PZBRye9o2', speed: -5, label: '芙露德莉斯' },
+    芙露德莉斯: { id: 'S_PZBRye9o2', speed: 0, label: '芙露德莉斯' },
 };
 
 const SPEAKER_KEY = 'tapSpeakActiveVoice';
@@ -166,6 +166,18 @@ function fixPayload(url, init) {
     if (url.includes(TTS_BACKEND)) {
         before = String(payload.voice_speaker || '');
         if (!VOICE_IDS.has(before)) payload.voice_speaker = wanted;
+        // 语速兜底：过慢会让复刻音色发虚、像老人，越界就拉回正常
+        if (typeof payload.speed === 'number' && (payload.speed < -10 || payload.speed > 10)) {
+            console.log('[tap-speak] speed 越界，已归零：' + payload.speed);
+            payload.speed = 0;
+        }
+        window.__tapSpeakLastTTS = {
+            speaker: payload.voice_speaker,
+            speed: payload.speed,
+            resource: payload.resource_id,
+            text: String(payload.text || '').slice(0, 40),
+            at: Date.now(),
+        };
     } else if (url.includes(TTS_HOST) && payload.req_params) {
         before = String(payload.req_params.speaker || '');
         if (!VOICE_IDS.has(before)) payload.req_params.speaker = wanted;
@@ -173,7 +185,6 @@ function fixPayload(url, init) {
         return init;
     }
     const after = url.includes(TTS_BACKEND) ? payload.voice_speaker : payload.req_params.speaker;
-    window.__tapSpeakLastTTS = { speaker: after, replaced: before !== after, at: Date.now() };
     if (before !== after) console.log('[tap-speak] speaker 已纠正：' + (before || '空') + ' -> ' + after);
     return Object.assign({}, init, { body: JSON.stringify(payload) });
 }
