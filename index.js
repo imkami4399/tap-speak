@@ -63,6 +63,8 @@ const VOICES = {
     芙露德莉斯: { id: 'S_PZBRye9o2', speed: -5, label: '芙露德莉斯' },
 };
 
+const SPEAKER_KEY = 'tapSpeakActiveVoice';
+
 function voiceCtx() {
     return globalThis.SillyTavern?.getContext?.() ?? null;
 }
@@ -105,11 +107,11 @@ async function applyVoice(name) {
     if (!volc) return null;
     const target = VOICES[name] || VOICES['卡提'];
     volc.voiceMap = volc.voiceMap || {};
-    volc.voiceMap['卡提希娅'] = target.id;
-    volc.voiceMap['芙露德莉斯'] = target.id;
+    volc.voiceMap[target.label] = target.id;
     if (!Array.isArray(volc.customVoices)) volc.customVoices = [];
     for (const voice of Object.values(VOICES)) if (!volc.customVoices.includes(voice.id)) volc.customVoices.push(voice.id);
     volc.speed = target.speed;
+    try { localStorage.setItem(SPEAKER_KEY, name); } catch (error) { console.warn('[tap-speak]', error); }
     ctx.saveSettingsDebounced();
     await syncVoiceButtons(name);
     return name;
@@ -139,5 +141,44 @@ function registerVoiceCommand() {
 
 registerVoiceCommand();
 
-export async function onActivate() { bind(); }
-export async function onEnable() { bind(); }
+// ---- 兜底：保证发给火山语音的 speaker 一定是我们的复刻音色 ----
+const TTS_HOST = 'openspeech.bytedance.com';
+const VOICE_IDS = new Set(Object.values(VOICES).map(voice => voice.id));
+
+function activeSpeaker() {
+    let saved = '';
+    try { saved = localStorage.getItem(SPEAKER_KEY) || ''; } catch (error) { saved = ''; }
+    const name = saved && VOICES[saved] ? saved : '芙露德莉斯';
+    return VOICES[name].id;
+}
+
+function installTTSGuard() {
+    if (window.__tapSpeakGuardInstalled || typeof globalThis.fetch !== 'function') return;
+    const original = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async function (input, init) {
+        try {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (url.includes(TTS_HOST) && init && typeof init.body === 'string') {
+                const payload = JSON.parse(init.body);
+                const params = payload && payload.req_params;
+                if (params) {
+                    const wanted = activeSpeaker();
+                    const speaker = String(params.speaker || '');
+                    if (!VOICE_IDS.has(speaker)) {
+                        params.speaker = wanted;
+                        console.log('[tap-speak] speaker 已纠正为 ' + wanted + '（原为 ' + (speaker || '空') + '）');
+                    }
+                    window.__tapSpeakLastTTS = { speaker: params.speaker, at: Date.now() };
+                    init = Object.assign({}, init, { body: JSON.stringify(payload) });
+                }
+            }
+        } catch (error) { console.warn('[tap-speak] guard', error); }
+        return original(input, init);
+    };
+    window.__tapSpeakGuardInstalled = true;
+}
+
+installTTSGuard();
+
+export async function onActivate() { bind(); installTTSGuard(); }
+export async function onEnable() { bind(); installTTSGuard(); }
