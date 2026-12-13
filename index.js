@@ -59,8 +59,8 @@ bind();
 
 // ---- 音色切换：两个按钮各对应一条声线 ----
 const VOICES = {
-    卡提: { id: 'S_Na4Vye9o2', speed: 0, label: '卡提希娅' },
-    芙露德莉斯: { id: 'S_PZBRye9o2', speed: 0, label: '芙露德莉斯' },
+    卡提: { id: 'S_Na4Vye9o2', speed: -2, label: '卡提希娅' },
+    芙露德莉斯: { id: 'S_PZBRye9o2', speed: -2, label: '芙露德莉斯' },
 };
 
 const SPEAKER_KEY = 'tapSpeakActiveVoice';
@@ -175,7 +175,7 @@ function fixPayload(url, init) {
     if (url.includes(TTS_BACKEND)) {
         before = String(payload.voice_speaker || '');
         if (!VOICE_IDS.has(before)) payload.voice_speaker = wanted;
-        if (payload.speed !== speed) {
+        if (Number(payload.speed) !== speed) {
             console.log('[tap-speak] speed 已校正：' + payload.speed + ' -> ' + speed);
             payload.speed = speed;
         }
@@ -190,7 +190,7 @@ function fixPayload(url, init) {
         before = String(payload.req_params.speaker || '');
         if (!VOICE_IDS.has(before)) payload.req_params.speaker = wanted;
         const audio = payload.req_params.audio_params;
-        if (audio && typeof audio === 'object' && audio.speech_rate !== speed) audio.speech_rate = speed;
+        if (audio && typeof audio === 'object' && Number(audio.speech_rate) !== speed) audio.speech_rate = speed;
     } else {
         return init;
     }
@@ -204,7 +204,7 @@ function syncSpeedOnLoad() {
     const volc = ctx?.extensionSettings?.tts?.Volcengine;
     if (!volc) return;
     const speed = activeSpeed();
-    if (volc.speed !== speed) {
+    if (Number(volc.speed) !== speed) {
         volc.speed = speed;
         try { ctx.saveSettingsDebounced(); } catch (error) { console.warn('[tap-speak]', error); }
         console.log('[tap-speak] 设置里的 speed 已同步为 ' + speed);
