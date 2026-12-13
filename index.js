@@ -56,5 +56,88 @@ function bind() {
     document.addEventListener('click', onClick, true);
 }
 bind();
+
+// ---- 音色切换：两个按钮各对应一条声线 ----
+const VOICES = {
+    卡提: { id: 'S_Na4Vye9o2', speed: 0, label: '卡提希娅' },
+    芙露德莉斯: { id: 'S_PZBRye9o2', speed: -5, label: '芙露德莉斯' },
+};
+
+function voiceCtx() {
+    return globalThis.SillyTavern?.getContext?.() ?? null;
+}
+
+function currentVoiceName() {
+    const map = voiceCtx()?.extensionSettings?.tts?.Volcengine?.voiceMap || {};
+    const id = map['卡提希娅'] || map['芙露德莉斯'] || '';
+    return Object.keys(VOICES).find(name => VOICES[name].id === id) || '卡提';
+}
+
+async function syncVoiceButtons(activeName) {
+    const api = globalThis.quickReplyApi;
+    if (!api?.listSets) return;
+    const activeLabel = VOICES[activeName]?.label || VOICES['卡提'].label;
+    try {
+        const sets = await api.listSets();
+        for (const setName of sets) {
+            const set = await api.getSetByName(setName);
+            if (!set?.qrList) continue;
+            const plan = [];
+            for (const qr of set.qrList) {
+                const match = String(qr.message || '').trim().match(/^\/ttsvoice\s+(\S+)/);
+                if (!match) continue;
+                const arg = match[1];
+                const target = (arg === '卡提' || arg === '卡提希娅') ? '卡提希娅' : (arg === '芙露德莉斯' ? '芙露德莉斯' : null);
+                if (!target) continue;
+                const desired = target === activeLabel ? target + ' ✓' : target;
+                if (qr.label !== desired) plan.push({ from: qr.label, to: desired });
+            }
+            for (const item of plan) {
+                try { await api.updateQuickReply(setName, item.from, { newLabel: item.to }); } catch (error) { console.warn('[ttsvoice]', error); }
+            }
+        }
+    } catch (error) { console.warn('[ttsvoice]', error); }
+}
+
+async function applyVoice(name) {
+    const ctx = voiceCtx();
+    const volc = ctx?.extensionSettings?.tts?.Volcengine;
+    if (!volc) return null;
+    const target = VOICES[name] || VOICES['卡提'];
+    volc.voiceMap = volc.voiceMap || {};
+    volc.voiceMap['卡提希娅'] = target.id;
+    volc.voiceMap['芙露德莉斯'] = target.id;
+    if (!Array.isArray(volc.customVoices)) volc.customVoices = [];
+    for (const voice of Object.values(VOICES)) if (!volc.customVoices.includes(voice.id)) volc.customVoices.push(voice.id);
+    volc.speed = target.speed;
+    ctx.saveSettingsDebounced();
+    await syncVoiceButtons(name);
+    return name;
+}
+
+function registerVoiceCommand() {
+    const ctx = voiceCtx();
+    if (!ctx?.SlashCommandParser || window.__ttVoiceCmdRegistered) return;
+    const { SlashCommandParser, SlashCommand, SlashCommandArgument } = ctx;
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'ttsvoice',
+        callback: async (_args, value) => {
+            const wanted = String(value ?? '').trim();
+            const name = wanted === '卡提希娅' ? '卡提' : wanted;
+            if (!(name in VOICES)) return '可用：' + Object.keys(VOICES).join(' / ');
+            await applyVoice(name);
+            if (window.toastr) toastr.info('朗读音色：' + VOICES[name].label);
+            return '朗读音色已切换为 ' + VOICES[name].label;
+        },
+        helpString: '切换朗读音色：卡提 / 芙露德莉斯',
+        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: '卡提 / 芙露德莉斯', typeList: ['string'], isRequired: false })],
+        returns: 'STRING',
+    }));
+    window.__ttVoiceCmdRegistered = true;
+    syncVoiceButtons(currentVoiceName());
+}
+
+registerVoiceCommand();
+
 export async function onActivate() { bind(); }
 export async function onEnable() { bind(); }
