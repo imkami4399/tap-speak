@@ -107,6 +107,8 @@ async function applyVoice(name) {
     if (!volc) return null;
     const target = VOICES[name] || VOICES['卡提'];
     volc.voiceMap = volc.voiceMap || {};
+    // 点台词走的是 /speak voice="<ch_name>"，键可能是任一角色名，两个都写才不会串音色
+    volc.voiceMap['卡提希娅'] = target.id;
     volc.voiceMap[target.label] = target.id;
     if (!Array.isArray(volc.customVoices)) volc.customVoices = [];
     for (const voice of Object.values(VOICES)) if (!volc.customVoices.includes(voice.id)) volc.customVoices.push(voice.id);
@@ -141,8 +143,11 @@ function registerVoiceCommand() {
 
 registerVoiceCommand();
 
-// ---- 兜底：保证发给火山语音的 speaker 一定是我们的复刻音色 ----
+// ---- 兜底：保证真正发出去的 voice_speaker 一定是复刻音色 ----
+// 注意：provider 不直连火山，而是 POST 到后端 /api/volcengine/generate-voice，
+// 所以这里拦的是那个后端接口（以及万一直连时的 openspeech 接口）。
 const TTS_HOST = 'openspeech.bytedance.com';
+const TTS_BACKEND = '/api/volcengine';
 const VOICE_IDS = new Set(Object.values(VOICES).map(voice => voice.id));
 
 function activeSpeaker() {
@@ -152,26 +157,34 @@ function activeSpeaker() {
     return VOICES[name].id;
 }
 
+function fixPayload(url, init) {
+    if (!init || typeof init.body !== 'string') return init;
+    const payload = JSON.parse(init.body);
+    if (!payload || typeof payload !== 'object') return init;
+    const wanted = activeSpeaker();
+    let before = '';
+    if (url.includes(TTS_BACKEND)) {
+        before = String(payload.voice_speaker || '');
+        if (!VOICE_IDS.has(before)) payload.voice_speaker = wanted;
+    } else if (url.includes(TTS_HOST) && payload.req_params) {
+        before = String(payload.req_params.speaker || '');
+        if (!VOICE_IDS.has(before)) payload.req_params.speaker = wanted;
+    } else {
+        return init;
+    }
+    const after = url.includes(TTS_BACKEND) ? payload.voice_speaker : payload.req_params.speaker;
+    window.__tapSpeakLastTTS = { speaker: after, replaced: before !== after, at: Date.now() };
+    if (before !== after) console.log('[tap-speak] speaker 已纠正：' + (before || '空') + ' -> ' + after);
+    return Object.assign({}, init, { body: JSON.stringify(payload) });
+}
+
 function installTTSGuard() {
     if (window.__tapSpeakGuardInstalled || typeof globalThis.fetch !== 'function') return;
     const original = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async function (input, init) {
         try {
             const url = typeof input === 'string' ? input : (input && input.url) || '';
-            if (url.includes(TTS_HOST) && init && typeof init.body === 'string') {
-                const payload = JSON.parse(init.body);
-                const params = payload && payload.req_params;
-                if (params) {
-                    const wanted = activeSpeaker();
-                    const speaker = String(params.speaker || '');
-                    if (!VOICE_IDS.has(speaker)) {
-                        params.speaker = wanted;
-                        console.log('[tap-speak] speaker 已纠正为 ' + wanted + '（原为 ' + (speaker || '空') + '）');
-                    }
-                    window.__tapSpeakLastTTS = { speaker: params.speaker, at: Date.now() };
-                    init = Object.assign({}, init, { body: JSON.stringify(payload) });
-                }
-            }
+            if (url.includes(TTS_BACKEND) || url.includes(TTS_HOST)) init = fixPayload(url, init);
         } catch (error) { console.warn('[tap-speak] guard', error); }
         return original(input, init);
     };
